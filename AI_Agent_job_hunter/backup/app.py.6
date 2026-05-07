@@ -1,0 +1,104 @@
+import os
+import uuid
+import sqlite3
+from flask import Flask, render_template, request, redirect
+from kubernetes import client, config
+
+app = Flask(__name__)
+
+# --- Kubernetes Configuration ---
+try:
+    # This is the standard for pods running in K8s
+    config.load_in_cluster_config()
+    print("Successfully loaded in-cluster K8s config.")
+except Exception as e:
+    print(f"Warning: Could not load in-cluster config: {e}")
+    try:
+        config.load_kube_config()
+    except:
+        print("Final Warning: No K8s config found at all.")
+
+batch_v1 = client.BatchV1Api()
+DB_PATH = '/app/data/jobs.db'
+
+@app.route('/', methods=['GET'])
+def index():
+    # Fetch results for the list at the bottom
+    results = []
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute("SELECT title, timestamp FROM jobs ORDER BY timestamp DESC LIMIT 10")
+        results = c.fetchall()
+        conn.close()
+    except Exception as e:
+        print(f"Database read error: {e}")
+    
+    return render_template('index.html', results=results)
+
+@app.route('/run-job', methods=['POST'])
+def run_job():
+    # Match the 'name' attributes from your HTML
+    role = request.form.get('role')
+    location = request.form.get('location')
+    stack = request.form.get('stack')
+    
+    # Combine them for the agent's search query
+    search_query = f"{role} in {location} using {stack}"
+    
+    if role:
+        trigger_job(search_query)
+    
+    return redirect('/')
+
+def trigger_job(search_query):
+    job_id = str(uuid.uuid4())[:8]
+    job_name = f"ai-agent-job-hunter-{job_id}"
+    agent_image = os.getenv('AGENT_IMAGE', 'araheemcis/ai-agent-job-hunter:v1')
+
+    job = client.V1Job(
+        api_version="batch/v1",
+        kind="Job",
+        metadata=client.V1ObjectMeta(name=job_name),
+        spec=client.V1JobSpec(
+            template=client.V1PodTemplateSpec(
+                spec=client.V1PodSpec(
+                    restart_policy="Never",
+                    containers=[
+                        client.V1Container(
+                            name="worker",
+                            image=agent_image,
+                            env=[
+                                client.V1EnvVar(name="JOB_TITLE", value=search_query),
+                                client.V1EnvVar(
+                                    name="GEMINI_API_KEY", 
+                                    value_from=client.V1EnvVarSource(
+                                        secret_key_ref=client.V1SecretKeySelector(
+                                            name="ai-agent-secrets", 
+                                            key="GEMINI_API_KEY"
+                                        )
+                                    )
+                                )
+                            ],
+                            volume_mount_mounts=[
+                                client.V1VolumeMount(name="job-data", mount_path="/app/data")
+                            ]
+                        )
+                    ],
+                    volumes=[
+                        client.V1Volume(
+                            name="job-data",
+                            persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
+                                claim_name="agent-cluster-pvc"
+                            )
+                        )
+                    ]
+                )
+            ),
+            backoff_limit=2
+        )
+    )
+    batch_v1.create_namespaced_job(namespace="default", body=job)
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000)

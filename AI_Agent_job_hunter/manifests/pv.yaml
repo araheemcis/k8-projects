@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: ai-agent-cluster-pv
+spec:
+  storageClassName: manual
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteMany # Changed to reflect shared access
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: "/home/automation/kubernetes/AI_Agent_job_hunter/data"

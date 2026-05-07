@@ -1,0 +1,26 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ai-agent-job-hunter
+spec:
+  template:
+    spec:
+      containers:
+      - name: agent
+        image: araheemcis/ai-agent-job-hunter:v1
+        imagePullPolicy: Always
+        env:
+        - name: GEMINI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: gemini-secret
+              key: api-key
+        volumeMounts:
+        - name: data-storage
+          mountPath: /app/data
+      restartPolicy: Never
+      volumes:
+      - name: data-storage
+        hostPath:
+          path: /home/automation/kubernetes/AI_Agent_job_hunter/data
+          type: Directory

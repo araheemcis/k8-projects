@@ -1,0 +1,74 @@
+import os
+import sqlite3
+import asyncio
+from google import genai
+from playwright.async_api import async_playwright
+
+# Configuration
+DB_PATH = "/app/data/jobs.db"
+BROWSER_WS = os.environ.get("BROWSER_WS", "ws://ai-agent-browser-svc:3000")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY")
+
+# Context for this specific run
+RUN_ID = os.environ.get("JOB_RUN_ID", "manual")
+TARGET_ROLE = os.environ.get("TARGET_ROLE", "Engineer")
+TARGET_LOCATION = os.environ.get("TARGET_LOCATION", "Remote")
+TECH_STACK = os.environ.get("TECH_STACK", "Kubernetes")
+
+def init_db():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    # Added job_run_id column
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_run_id TEXT,
+            title TEXT,
+            status TEXT,
+            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+async def scrape_jobs():
+    async with async_playwright() as p:
+        try:
+            browser = await p.chromium.connect_over_cdp(BROWSER_WS)
+            context = await browser.new_context()
+            page = await context.new_page()
+            
+            query = f"{TARGET_ROLE} {TECH_STACK} jobs in {TARGET_LOCATION}"
+            search_url = f"https://html.duckduckgo.com/html/?q={query.replace(' ', '+')}"
+            
+            await page.goto(search_url)
+            await page.wait_for_selector(".result__a", timeout=15000)
+            
+            titles = await page.locator(".result__a").all_inner_texts()
+            await browser.close()
+            return [t.strip() for t in titles if len(t.strip()) > 10][:5]
+        except Exception as e:
+            print(f"Scrape Error: {e}")
+            return []
+
+async def main():
+    init_db()
+    raw_jobs = await scrape_jobs()
+
+    if raw_jobs:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        for title in raw_jobs:
+            cursor.execute(
+                'INSERT INTO jobs (title, job_run_id, status) VALUES (?, ?, ?)',
+                (title, RUN_ID, 'new')
+            )
+        conn.commit()
+        conn.close()
+        print(f"Run {RUN_ID} complete. Saved {len(raw_jobs)} entries.")
+    else:
+        print("No results found.")
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -1,0 +1,122 @@
+import os
+import uuid
+import sqlite3
+from flask import Flask, render_template, request, redirect
+from kubernetes import client, config
+
+app = Flask(__name__)
+
+# --- Kubernetes Configuration ---
+try:
+    # Attempt to load config from within the cluster (ServiceAccount)
+    config.load_in_cluster_config()
+except Exception:
+    try:
+        # Fallback for local development/testing
+        config.load_kube_config()
+    except Exception:
+        print("Warning: Could not load Kubernetes configuration.")
+
+# Initialize the Batch API client for creating Jobs
+batch_v1 = client.BatchV1Api()
+
+# --- Database Setup ---
+DB_PATH = '/app/data/jobs.db'
+
+def init_db():
+    """Initializes the SQLite database on the persistent volume."""
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    # Updated table to include status tracking
+    c.execute('''CREATE TABLE IF NOT EXISTS jobs 
+                 (title TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP, status TEXT)''')
+    conn.commit()
+    conn.close()
+
+# Ensure the database exists at startup
+if not os.path.exists('/app/data'):
+    os.makedirs('/app/data')
+init_db()
+
+@app.route('/', methods=['GET', 'POST'])
+def index():
+    if request.method == 'POST':
+        job_title = request.form.get('job_title')
+        if job_title:
+            trigger_job(job_title)
+        return redirect('/')
+
+    # Fetch results to display on the UI
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT title, timestamp, status FROM jobs ORDER BY timestamp DESC LIMIT 10")
+    results = c.fetchall()
+    conn.close()
+
+    return render_template('index.html', results=results)
+
+def trigger_job(job_title):
+    """Creates a Kubernetes Job to run the AI Agent worker."""
+    job_id = str(uuid.uuid4())[:8]
+    job_name = f"ai-agent-job-hunter-{job_id}"
+    
+    # Get the image name from the environment variable set in deployment.yaml
+    agent_image = os.getenv('AGENT_IMAGE', 'araheemcis/ai-agent-job-hunter:v1')
+
+    # Define the Job manifest
+    job = client.V1Job(
+        api_version="batch/v1",
+        kind="Job",
+        metadata=client.V1ObjectMeta(name=job_name),
+        spec=client.V1JobSpec(
+            template=client.V1PodTemplateSpec(
+                metadata=client.V1ObjectMeta(labels={"app": "ai-agent-worker"}),
+                spec=client.V1PodSpec(
+                    restart_policy="Never",
+                    containers=[
+                        client.V1Container(
+                            name="worker",
+                            image=agent_image,
+                            env=[
+                                client.V1EnvVar(name="JOB_TITLE", value=job_title),
+                                client.V1EnvVar(
+                                    name="GEMINI_API_KEY", 
+                                    value_from=client.V1EnvVarSource(
+                                        secret_key_ref=client.V1SecretKeySelector(
+                                            name="ai-agent-secrets", 
+                                            key="GEMINI_API_KEY"
+                                        )
+                                    )
+                                )
+                            ],
+                            volume_mounts=[
+                                client.V1VolumeMount(
+                                    name="job-data",
+                                    mount_path="/app/data"
+                                )
+                            ]
+                        )
+                    ],
+                    volumes=[
+                        client.V1Volume(
+                            name="job-data",
+                            persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
+                                claim_name="agent-cluster-pvc"
+                            )
+                        )
+                    ]
+                )
+            ),
+            backoff_limit=2
+        )
+    )
+
+    try:
+        batch_v1.create_namespaced_job(namespace="default", body=job)
+        print(f"Successfully triggered job: {job_name}")
+    except Exception as e:
+        print(f"Error triggering job: {e}")
+
+if __name__ == '__main__':
+    # Run Flask on port 5000 (matched to targetPort in Service)
+    app.run(host='0.0.0.0', port=5000)

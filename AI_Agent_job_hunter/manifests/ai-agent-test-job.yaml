@@ -1,0 +1,44 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ai-agent-test-run
+  labels:
+    app: ai-agent-job-hunter
+spec:
+  template:
+    metadata:
+      labels:
+        app: ai-agent-job-hunter
+    spec:
+      nodeName: node1  # <--- Forces it to Node1 directly
+      tolerations:     # <--- Allows it to run on the Control Plane
+      - key: "node-role.kubernetes.io/control-plane"
+        operator: "Exists"
+        effect: "NoSchedule"
+      containers:
+      - name: agent
+        image: araheemcis/ai-agent-job-hunter:v1 # <--- Update this
+        imagePullPolicy: Always # Changed to Always to ensure nodes get the latest
+        env:
+        - name: TARGET_ROLE
+          value: "Kubernetes Engineer"  # <--- Change this for new searches
+        - name: TARGET_LOCATION
+          value: "USA"     # <--- Change this for new locations
+        - name: TECH_STACK
+          value: "Kubernetes,RHEL,Automation,Cloud"
+        - name: GEMINI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ai-agent-secrets
+              key: GEMINI_API_KEY
+        - name: BROWSER_WS
+          value: "ws://ai-agent-browser-svc:3000"
+        volumeMounts:
+        - name: data-storage
+          mountPath: /app/data
+      volumes:
+      - name: data-storage
+        persistentVolumeClaim:
+          claimName: ai-agent-job-hunter-pvc
+      restartPolicy: Never
+  backoffLimit: 1
