@@ -10,14 +10,6 @@ extraEnvVars:
   value: keycloak
 - name: KEYCLOAK_DATABASE_PASSWORD
   value: Wmata1234
-- name: KEYCLOAK_HOSTNAME_STRICT
-  value: "false"
-- name: KEYCLOAK_HOSTNAME_STRICT_HTTPS
-  value: "false"
-- name: KEYCLOAK_HTTP_ENABLED
-  value: "true"
-- name: KEYCLOAK_PROXY_HEADERS
-  value: "xforwarded"
 global:
   security:
     allowInsecureImages: true
