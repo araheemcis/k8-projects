@@ -50,9 +50,12 @@ readinessProbe:
   periodSeconds: 10
   timeoutSeconds: 5
 service:
-  nodePorts:
-    http: 30280
+  type: NodePort
+  http:
+    enabled: true
   ports:
     http: 8080
     https: 8443
-  type: NodePort
+  nodePorts:
+    http: 30282   # Port 30280 assigned ONLY to HTTP (8080)
+    https: 30283  # Port 30281 assigned ONLY to HTTPS (8443)
