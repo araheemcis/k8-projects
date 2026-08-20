@@ -1,0 +1,170 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: qdrant-vector-db
+  namespace: ai-agent-system
+spec:
+  serviceName: "qdrant-service"
+  replicas: 1
+  selector:
+    matchLabels:
+      app: qdrant
+  template:
+    metadata:
+      labels:
+        app: qdrant
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                - node2
+      containers:
+      - name: qdrant
+        image: qdrant/qdrant:v1.9.0
+        env:
+        # CRITICAL: Forces Qdrant to bypass stale Raft consensus blocks and index local files
+        - name: QDRANT__CLUSTER__ENABLED
+          value: "false"
+        - name: QDRANT__STORAGE__PERFORMANCE__BOOTSTRAP
+          value: "true"
+        ports:
+        - containerPort: 6333
+          name: http
+        resources:
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+        volumeMounts:
+        - name: local-node-storage
+          mountPath: /qdrant/storage
+      volumes:
+      - name: local-node-storage
+        hostPath:
+          path: /var/lib/qdrant/data
+          type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qdrant-service
+  namespace: ai-agent-system
+spec:
+  ports:
+  - port: 6333
+    targetPort: 6333
+    name: http
+  selector:
+    app: qdrant
+---
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receipt-processor-app
+  namespace: ai-agent-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: receipt-processor
+  template:
+    metadata:
+      labels:
+        app: receipt-processor
+    spec:
+      containers:
+      - name: web-app
+        image: araheemcis/receipt-processor:v24.0.0
+        ports:
+        - containerPort: 8000
+        env:
+        - name: QDRANT_HOST
+          value: "http://qdrant-service.ai-agent-system.svc.cluster.local:6333"
+        - name: GEMINI_EMBEDDING_MODEL
+          value: "gemini-embedding-2"
+        - name: GEMINI_MODEL
+          value: "gemini-2.5-flash" # Overrides the old model string instantly
+        - name: GEMINI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: gemini-secrets
+              key: api-key
+        resources:
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: receipt-processor-service
+  namespace: ai-agent-system
+spec:
+  type: NodePort
+  ports:
+  - port: 80
+    targetPort: 8000
+    nodePort: 30899   # Binds application directly to port 30899 on all worker nodes
+  selector:
+    app: receipt-processor
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receipt-agent-ui
+  namespace: ai-agent-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: receipt-agent-ui
+  template:
+    metadata:
+      labels:
+        app: receipt-agent-ui
+    spec:
+      containers:
+      - name: front-end
+        args:
+        - "run"
+        - "agent.py" # Or whatever your UI script name is inside the container
+        - "--server.port=8501"
+        - "--server.address=0.0.0.0"
+        - "--server.enableCORS=false"
+        - "--server.enableXsrfProtection=false"
+        image: araheemcis/receipt-ui:v11.0.0
+        ports:
+        - containerPort: 8501
+        resources:
+          limits:
+            cpu: "300m"
+            memory: "256Mi"
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: receipt-agent-ui-service
+  namespace: ai-agent-system
+spec:
+  type: NodePort
+  selector:
+    app: receipt-agent-ui
+  ports:
+    - port: 8501
+      targetPort: 8501
+      nodePort: 30850 # Maps the frontend UI portal directly to port 30850 on your node IPs

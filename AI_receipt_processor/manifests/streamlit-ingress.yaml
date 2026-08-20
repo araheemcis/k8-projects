@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: streamlit-ingress
+  namespace: ai-agent-system  # Change this if your Streamlit service is in a different namespace
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+    # Essential timeouts to prevent Streamlit websockets from dropping early
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "86400"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "86400"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: araiagents.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: receipt-agent-ui-service # Put your actual Streamlit service name here
+            port:
+              number: 8501 # The internal port your Streamlit container/service exposes

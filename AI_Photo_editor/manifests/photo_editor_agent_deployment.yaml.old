@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: photo-editor-agent
+  namespace: ai-agent-system
+  labels:
+    app: photo-editor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: photo-editor
+  template:
+    metadata:
+      labels:
+        app: photo-editor
+    spec:
+      containers:
+      - name: photo-agent-container
+        image: araheemcis/photo-ai-agent:v4 # Update with your image path
+        ports:
+        - containerPort: 8000
+        resources:
+          limits:
+            cpu: "1"
+            memory: "3Gi"
+          requests:
+            cpu: "200m"
+            memory: "512Mi"
+        env:
+        - name: GEMINI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ai-agent-secrets
+              key: GEMINI_API_KEY
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: photo-editor-service
+  namespace: ai-agent-system
+spec:
+  type: NodePort
+  selector:
+    app: photo-editor
+  ports:
+    - port: 80
+      targetPort: 8000
+      nodePort: 30085
